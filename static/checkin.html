@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Check in</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+</head>
+<body class="min-h-screen bg-stone-100 text-slate-900">
+  <main class="mx-auto flex max-w-md flex-col gap-4 p-4">
+    <header class="flex items-center justify-between">
+      <h1 class="text-xl font-bold">Attendance</h1>
+      <button onclick="logout()" class="text-sm text-slate-600 underline">Sign out</button>
+    </header>
+
+    <div class="grid grid-cols-2 gap-1 rounded-xl bg-stone-200 p-1" role="tablist">
+      <button id="tab-qr" role="tab" class="rounded-lg p-3 font-semibold">Scan QR Code</button>
+      <button id="tab-pin" role="tab" class="rounded-lg p-3 font-semibold">Enter 6-Digit PIN</button>
+    </div>
+
+    <section id="panel-qr" class="space-y-2">
+      <div id="reader" class="overflow-hidden rounded-xl bg-black"></div>
+      <p class="text-center text-sm text-slate-600">Point your camera at the screen by the entrance.</p>
+    </section>
+
+    <section id="panel-pin" class="hidden">
+      <form id="pin-form" class="space-y-3">
+        <input id="pin" inputmode="numeric" pattern="\d{6}" maxlength="6" autocomplete="one-time-code"
+               placeholder="000000" aria-label="6-digit PIN"
+               class="w-full rounded-xl border border-slate-300 p-4 text-center font-mono text-4xl tracking-[0.4em] tabular-nums">
+        <button class="w-full rounded-xl bg-teal-700 p-4 text-lg font-semibold text-white hover:bg-teal-800">Check in or out</button>
+      </form>
+    </section>
+
+    <p id="result" class="hidden rounded-xl p-4 text-center text-lg font-semibold" role="status"></p>
+  </main>
+
+  <script src="/static/common.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let scanner = null, busy = false;
+
+    const KINDS = {
+      info: "bg-slate-200 text-slate-800", ok: "bg-emerald-100 text-emerald-900",
+      warn: "bg-amber-100 text-amber-900", err: "bg-red-100 text-red-900",
+    };
+    function show(msg, kind) {
+      const el = $("result");
+      el.className = "rounded-xl p-4 text-center text-lg font-semibold " + KINDS[kind];
+      el.textContent = msg;
+    }
+
+    async function submit(credential) {
+      if (busy) return;
+      busy = true;
+      show("Checking…", "info");
+      try {
+        const d = await API.json("/api/attendance/check-in", {
+          method: "POST",
+          body: JSON.stringify({ user_id: Number(localStorage.getItem("uid")), token: credential }),
+        });
+        const t = new Date(d.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        if (d.action === "check_in") show(d.status === "late" ? `Checked in at ${t}. You are marked late.` : `Checked in at ${t}. You are on time.`, d.status === "late" ? "warn" : "ok");
+        else show(`Checked out at ${t}. See you tomorrow.`, "ok");
+        $("pin").value = "";
+        stopScanner();
+      } catch (e) { show(e.message, "err"); }
+      finally { setTimeout(() => (busy = false), 1500); }
+    }
+
+    // A scanned QR is a link like /static/checkin.html?t=TOKEN; accept a bare token too.
+    function extractToken(text) {
+      try { return new URL(text).searchParams.get("t") || text; } catch { return text; }
+    }
+
+    async function startScanner() {
+      if (scanner) return;
+      scanner = new Html5Qrcode("reader");
+      try {
+        await scanner.start({ facingMode: "environment" }, { fps: 10, qrbox: { width: 240, height: 240 } },
+          (text) => submit(extractToken(text)), () => {});
+      } catch (e) {
+        scanner = null;
+        setMode("pin");
+        show("Camera not available. Allow camera access (the page needs HTTPS) or type the PIN.", "err");
+      }
+    }
+    async function stopScanner() {
+      if (!scanner) return;
+      try { await scanner.stop(); scanner.clear(); } catch {}
+      scanner = null;
+    }
+
+    function setMode(mode) {
+      const qr = mode === "qr";
+      $("panel-qr").classList.toggle("hidden", !qr);
+      $("panel-pin").classList.toggle("hidden", qr);
+      for (const [id, on] of [["tab-qr", qr], ["tab-pin", !qr]]) {
+        $(id).setAttribute("aria-selected", on);
+        $(id).className = "rounded-lg p-3 font-semibold " + (on ? "bg-white shadow" : "text-slate-600");
+      }
+      if (qr) startScanner(); else { stopScanner(); $("pin").focus(); }
+    }
+
+    $("tab-qr").onclick = () => setMode("qr");
+    $("tab-pin").onclick = () => setMode("pin");
+    $("pin").oninput = (e) => (e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6));
+    $("pin-form").onsubmit = (e) => {
+      e.preventDefault();
+      const v = $("pin").value;
+      if (!/^\d{6}$/.test(v)) return show("Enter all 6 digits of the PIN.", "err");
+      submit(v);
+    };
+
+    requireLogin(["worker"], () => {
+      const t = new URLSearchParams(location.search).get("t");   // opened from the phone's native camera
+      if (t) { history.replaceState(null, "", location.pathname); setMode("pin"); submit(t); }
+      else setMode("qr");
+    });
+  </script>
+</body>
+</html>

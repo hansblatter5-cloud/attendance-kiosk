@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Attendance kiosk</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+</head>
+<body class="flex min-h-screen flex-col items-center justify-center gap-6 bg-teal-950 p-6 text-white">
+  <h1 class="text-center text-3xl font-bold md:text-5xl">Scan to check in or out</h1>
+
+  <div class="rounded-3xl bg-white p-5"><div id="qr" class="h-80 w-80"></div></div>
+
+  <p class="text-xl text-teal-100">No camera? Enter this PIN on your phone</p>
+  <div id="pin" class="pl-[0.3em] font-mono text-7xl font-extrabold tracking-[0.3em] tabular-nums md:text-9xl" aria-live="off">······</div>
+
+  <div class="w-full max-w-xl">
+    <div class="h-3 overflow-hidden rounded-full bg-teal-900"><div id="bar" class="h-full w-full bg-amber-300"></div></div>
+    <p id="status" class="mt-2 text-center text-teal-200"></p>
+  </div>
+
+  <script src="/static/common.js"></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let qr = null, deadline = 0, ttl = 45;
+
+    async function refresh() {
+      try {
+        const d = await API.json("/api/kiosk/token");
+        // The QR holds a link, so a phone's native camera app also opens the check-in page.
+        const url = `${location.origin}/static/checkin.html?t=${encodeURIComponent(d.token)}`;
+        if (!qr) qr = new QRCode($("qr"), { text: url, width: 320, height: 320, correctLevel: QRCode.CorrectLevel.M });
+        else { qr.clear(); qr.makeCode(url); }
+        $("pin").textContent = d.pin;
+        ttl = d.ttl;
+        deadline = performance.now() + d.expires_in * 1000;
+        $("status").textContent = "The code changes every 45 seconds";
+        setTimeout(refresh, d.expires_in * 1000 + 250);      // fire right after the server window rolls over
+      } catch (e) {
+        $("status").textContent = "Connection lost. Retrying…";
+        setTimeout(refresh, 3000);
+      }
+    }
+
+    function tick() {
+      const left = Math.max(0, deadline - performance.now());
+      $("bar").style.width = (left / (ttl * 1000)) * 100 + "%";
+      requestAnimationFrame(tick);
+    }
+
+    requireLogin(["kiosk", "manager"], () => { refresh(); tick(); });
+  </script>
+</body>
+</html>
